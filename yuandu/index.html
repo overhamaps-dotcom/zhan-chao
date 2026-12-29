@@ -12096,34 +12096,38 @@ function rails(c,g,t,fine) {
   }
 }
 
-Z.seaFloor=function(c,s) {
-  const sea=s.sea;
-  if(!sea) return;
-  const cam=sea.cam, k=kit(c),t=s.clock||0,fine=s.quality!==0;
-  const center=Z.project(s,cam.x,cam.z);
-  const sx=cam.zoom||1, sy=sx*.53;
-  const x0=cam.x-(center.x+32)/sx,x1=cam.x+(1632-center.x)/sx;
-  const z0=cam.z-(center.y+36)/sy,z1=cam.z+(936-center.y)/sy;
-  shores.length=crossings.length=0;
-  for(const a of sea.islands) {
-    if(a.x+a.rx+85<x0 || a.x-a.rx-85>x1 || a.z+a.rz+265<z0 || a.z-a.rz-12>z1) continue;
-    shores.push(a);
+// One composited land plate follows the view with overscan. The map layout
+// never mutates. Doors, lanterns, tide, warnings and occupants remain live.
+const sheets=new WeakMap();
+Z.seaFloor=function(c,s){
+  const sea=s.sea,cam=sea.cam,z=cam.zoom,scale=s.quality?.9:.66,w=2620,h=1490;
+  let a=sheets.get(sea);
+  if(!a||a.scale!==scale){
+    const cv=tile(Math.ceil(w*scale),Math.ceil(h*scale),()=>{});
+    a={x:-1e5,z:0,cv,scale};sheets.set(sea,a);
   }
-  for(const l of sea.links) {
-    const g=span(l);
-    if(!g || g.x1<x0 || g.x0>x1 || g.z1<z0 || g.z0>z1) continue;
-    crossings.push(g);
+  const cx=cam.x,cz=cam.z-58/z/.53;
+  if(Math.abs(cx-a.x)>w/2-820/z||Math.abs(cz-a.z)*.53>h/2-470/z){
+    a.x=Math.round(cx);a.z=Math.round(cz);
+    const b=a.cv.getContext('2d'),k=kit(b);
+    b.setTransform(1,0,0,1,0,0);b.clearRect(0,0,a.cv.width,a.cv.height);
+    b.setTransform(scale,0,0,scale*.53,(w/2-a.x)*scale,(h/2-a.z*.53)*scale);
+    b.lineJoin='bevel';
+    const x0=a.x-w/2-50,x1=a.x+w/2+50,z0=a.z-h/1.06-60,z1=a.z+h/1.06+60;
+    shores.length=crossings.length=0;
+    for(const v of sea.islands)if(!(v.x+v.rx+85<x0||v.x-v.rx-85>x1||v.z+v.rz+265<z0||v.z-v.rz-12>z1))shores.push(v);
+    for(const l of sea.links){
+      const g=span(l);
+      if(g&&!(g.x1<x0||g.x0>x1||g.z1<z0||g.z0>z1))crossings.push(g);
+    }
+    for(const v of shores)base(b,v,0,s.quality);
+    for(const g of crossings)footings(b,g,0,s.quality);
+    for(const g of crossings)boards(b,g,k);
+    for(const v of shores)summit(b,v,k);
+    for(const g of crossings)rails(b,g,0,s.quality);
+    shores.length=crossings.length=0;
   }
-  c.save();
-  c.lineJoin='bevel';
-  c.translate(center.x,center.y); c.scale(sx,sy); c.translate(-cam.x,-cam.z);
-  for(const a of shores) base(c,a,t,fine);
-  for(const g of crossings) footings(c,g,t,fine);
-  for(const g of crossings) boards(c,g,k);
-  for(const a of shores) summit(c,a,k);
-  for(const g of crossings) rails(c,g,t,fine);
-  c.restore();
-  shores.length=crossings.length=0;
+  c.drawImage(a.cv,800+(a.x-cam.x-w/2)*z,510+((a.z-cam.z)*.53-h/2)*z,a.cv.width*z/scale,a.cv.height*z/scale);
 };
 
 })(Z);
@@ -12304,18 +12308,18 @@ function junk(c,x,y,k,t) {
   c.restore();
 }
 
+let shelf;
 function shallows(c,s,cam,t) {
+  if(!shelf){
+    shelf=layer(242,146);
+    const b=shelf.getContext('2d');b.translate(121,73);b.scale(121,73);b.fillStyle=shoal;b.fillRect(-1,-1,2,2);
+  }
   const z=cam.zoom||1;
   for(const i of s.sea.islands) {
     const x=800+(i.x-cam.x)*z,y=510+(i.z-cam.z)*.53*z;
     const rx=(i.rx+163)*z,ry=(i.rz+170)*.53*z;
     if(x+rx<0 || x-rx>1600 || y+ry<275 || y-ry>906) continue;
-    c.save();
-    c.translate(x,y);
-    c.scale(rx,ry);
-    c.fillStyle=shoal;
-    c.fillRect(-1,-1,2,2);
-    c.restore();
+    c.drawImage(shelf,x-rx,y-ry,rx*2,ry*2);
     // Short, separated foam crescents rather than a continuous target ring.
     for(let j=0;j<(s.quality?10:5);j++) {
       const angle=i.x*.12+j*2.4;
@@ -12335,7 +12339,7 @@ function shallows(c,s,cam,t) {
 // beyond the view edge, never sliding the surface texture over the seabed.
 function ripples(c,s,cam,t,sun) {
   const k=cam.zoom||1;
-  const sx=s.quality?131:183, sz=s.quality?116:163;
+  const sx=s.quality?162:211, sz=s.quality?138:176;
   const left=floor((cam.x-990/k)/sx), right=floor((cam.x+990/k)/sx);
   const top=floor((cam.z-450/k)/sz), bottom=floor((cam.z+813/k)/sz);
   for(let row=top;row<=bottom;row++) {
@@ -12385,7 +12389,7 @@ Z.seaOcean=function(c,s) {
   c.save();
   c.fillStyle=water;
   c.fillRect(0,0,1600,900);
-  const sun=sky(c,s,cam);
+  const sun=480-cam.x*.023;
   junk(c,1740-loop(t*6+cam.x*.04+420,1850),317,.65,t);
   junk(c,1680-loop(t*4.5+cam.x*.04+1090,1790),306,.38,t+5);
   c.beginPath();
