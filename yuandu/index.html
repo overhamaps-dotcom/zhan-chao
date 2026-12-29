@@ -16332,7 +16332,7 @@ Z.pocket=function(screen,getState,select,rotate){
     if(s.mode==='play'){
       const p=s.p,stick=s.sea?.stick;
       const key=[s.held.left,s.held.right,s.held.dash,s.held.jump,s.held.slash,s.held.burst,
-         s.sea?1:0,Math.round((stick?.x||0)*128),Math.round((stick?.z||0)*128),
+         s.sea?1:0,Math.round(stick?.origin?.x??-1),Math.round(stick?.origin?.y??-1),Math.round((stick?.x||0)*128),Math.round((stick?.z||0)*128),
          s.sea?.prompt?.action||!!s.sea?.prompt,s.held.use,
          Math.ceil((p.rearm||0)*22),Math.floor(p.power),Math.ceil(p.dashCD*10),p.power>=100?Math.floor(s.clock*10):0].join(',');
       if(key!==lastPad){
@@ -16612,22 +16612,33 @@ Z.pad = function (canvas, getState, dispatch, hitMenu, auxiliaryCanvas) {
     if (stick) stick.x = stick.z = 0;
     binding.sector = null;
   }
+  function releaseStick(binding) {
+    center(binding);
+    binding.sea.stick.origin = null;
+    stickOwner = null;
+  }
   function steer(binding, x, y) {
     const dx = x - binding.x, dy = y - binding.y;
     const distance = Math.hypot(dx, dy) / binding.r;
-    if (distance > 1.38 || x < 0 || x > 1600 || y < 0 || y > 900) {
+    if (x < 0 || x > 1600 || y < 0 || y > 900) {
       // A slip off the pad cannot turn into a new press as this finger returns.
-      center(binding);
+      releaseStick(binding);
       binding.type = 'spent';
-      stickOwner = null;
       return;
     }
-    if (distance <= .14) { center(binding); return; }
+    // Float with long strokes so reversing never requires a return trip to the landing point.
+    if (distance > .68) {
+      const k = .68 / distance;
+      const o = binding.sea.stick.origin;
+      binding.x = o.x = x - dx*k;
+      binding.y = o.y = y - dy*k;
+    }
+    if (distance <= .11) { center(binding); return; }
     const i = binding.sector;
     // Stay in the previous octant within a further 5° of its boundary.
     if (i == null || (dx * compass[i] + dy * compass[(i+6)&7]) < .887 * distance * binding.r)
       binding.sector = Math.round(Math.atan2(dy, dx) * 4 / Math.PI) & 7;
-    const v = Math.min(1, (distance - .14) / .49);
+    const v = Math.min(1, (distance - .11) / .46);
     const stick = binding.sea.stick || (binding.sea.stick = {});
     stick.x = compass[binding.sector] * v;
     stick.z = compass[(binding.sector+6)&7] * v;
@@ -16636,7 +16647,7 @@ Z.pad = function (canvas, getState, dispatch, hitMenu, auxiliaryCanvas) {
     const binding = active.get(id);
     if (!binding) return;
     active.delete(id);
-    if (binding === stickOwner) { center(binding); stickOwner = null; }
+    if (binding === stickOwner) releaseStick(binding);
     else if (binding.type === 'mouse') mouse(binding, 0);
     else slide(binding, '');
     try { binding.surface.releasePointerCapture(id); } catch (_) { /* Already released by the UA. */ }
@@ -16696,7 +16707,7 @@ Z.pad = function (canvas, getState, dispatch, hitMenu, auxiliaryCanvas) {
     }
     if (x < 0 || x > 1600 || y < 0 || y > 900) return;
     if (aux && (s.mode !== 'play' || (Z.portraitPad && !portrait()))) return;
-    if (!aux && (s.mode !== 'play' || y < 180)) {
+    if (!aux && (s.mode !== 'play' || (y < 180 && !(touch && s.sea && x < 800 && !portrait())))) {
       if (click && !touch && e.button !== 0) return;
       if (click) e.preventDefault();
       hitMenu(x, y, click);
@@ -16722,7 +16733,7 @@ Z.pad = function (canvas, getState, dispatch, hitMenu, auxiliaryCanvas) {
       button = actionAt(layout, x, y);
       if (s.sea && !button) {
         button = layout.find(b => b.id === 'stick');
-        if (stickOwner || !button || Math.hypot(x-button.x, y-button.y) > button.r * 1.22) return;
+        if (stickOwner || !button || x >= 800) return;
         type = 'stick';
       } else {
         type = button ? 'action' : 'move';
@@ -16747,6 +16758,9 @@ Z.pad = function (canvas, getState, dispatch, hitMenu, auxiliaryCanvas) {
       stickOwner = heldPointer;
       heldPointer.sea = sea;
       heldPointer.r = button.r;
+      heldPointer.x = x;
+      heldPointer.y = y;
+      sea.stick.origin = {x, y, r:button.r};
       steer(heldPointer, x, y);
     } else if (type === 'mouse') mouse(heldPointer, e.button === 2 ? 2 : 1);
     else slide(heldPointer, action);
@@ -16887,7 +16901,18 @@ Z.renderControls = function (c, s, layout = controls(s)) {
   const power = Math.max(0, Math.min(1, ((s.p && s.p.power) || 0) / 100));
   const cd = (s.p && s.p.dashCD) || 0;
   for (const b of layout) {
-    if (b.id === 'stick') { helm(c,b,s.sea?.stick,alpha); continue; }
+    if (b.id === 'stick') {
+      const stick = s.sea?.stick;
+      if (stick?.origin) helm(c,stick.origin,stick,alpha);
+      else if (portrait() || s.t < 5) {
+        c.save();
+        c.font = 'bold '+(portrait()?46:29)+'px "Songti SC",serif';
+        c.fillStyle = '#ffdfa6cc';c.strokeStyle='#061922ac';c.lineWidth=5;
+        c.strokeText('左侧滑动',b.x,b.y);c.fillText('左侧滑动',b.x,b.y);
+        c.restore();
+      }
+      continue;
+    }
     const base = originals.get(b.id);
     if (!base || !(b.r > 0)) continue;
     const pressed = pad?.held.has(b.id);
